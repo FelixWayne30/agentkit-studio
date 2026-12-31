@@ -1,4 +1,7 @@
 import { readFile } from 'node:fs/promises';
+import { extname, resolve, sep } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { hostFetch } from '../../http-fetch.mjs';
 
 /** DSH Connection owns admission; these adapters preserve the HTTP/SSE surface. */
 const CONTROL_CHANNEL = '/agentkit';
@@ -12,6 +15,21 @@ const iconfontFiles = new Map([
   ['kpc.woff2', 'font/woff2'], ['kpc.woff', 'font/woff'],
 ]);
 const kpc2IconPath = '/agentkit/assets/kpc2-icons/font_3978367_inj3qwyca0i/';
+const studioUiPath = '/agentkit/ui/';
+const studioUiRoot = resolve(fileURLToPath(new URL('../../../dist/studio-ui', import.meta.url)));
+const studioUiMimeTypes = new Map([
+  ['.js', 'text/javascript; charset=utf-8'],
+  ['.mjs', 'text/javascript; charset=utf-8'],
+  ['.css', 'text/css; charset=utf-8'],
+  ['.json', 'application/json; charset=utf-8'],
+  ['.woff2', 'font/woff2'],
+  ['.woff', 'font/woff'],
+  ['.ttf', 'font/ttf'],
+  ['.eot', 'application/vnd.ms-fontobject'],
+  ['.svg', 'image/svg+xml'],
+  ['.png', 'image/png'],
+  ['.webp', 'image/webp'],
+]);
 const kpc2IconFiles = new Map([
   ['iconfont.css', 'text/css; charset=utf-8'],
   ['iconfont.woff2', 'font/woff2'], ['iconfont.woff', 'font/woff'],
@@ -69,6 +87,84 @@ async function serveIconfontAsset(request, response) {
   response.end(request.method === 'HEAD' ? undefined : contents);
 }
 
+const LOOPBACK_HOSTS = new Set(['127.0.0.1', 'localhost', '::1', '[::1]']);
+
+function parseLoopbackDevOrigin(raw) {
+  if (!raw) return null;
+  try {
+    const parsed = new URL(String(raw));
+    if (parsed.protocol !== 'http:' || !LOOPBACK_HOSTS.has(parsed.hostname)) return false;
+    return parsed.origin;
+  } catch {
+    return false;
+  }
+}
+
+export async function serveStudioUiAsset(request, response, options = studioUiRoot) {
+  if (!['GET', 'HEAD'].includes(request.method)) {
+    response.writeHead(404).end();
+    return;
+  }
+  const config = typeof options === 'string' ? { rootDir: options } : (options || {});
+  const rawDevOrigin = 'devOrigin' in config ? config.devOrigin : process.env.AGENTKIT_STUDIO_UI_DEV;
+  if (rawDevOrigin) {
+    const origin = parseLoopbackDevOrigin(rawDevOrigin);
+    if (!origin) {
+      response.writeHead(403, { 'content-type': 'text/plain; charset=utf-8' });
+      response.end('studio ui dev proxy only allows loopback http origins');
+      return;
+    }
+    const fetchImpl = config.fetchImpl || hostFetch;
+    try {
+      const upstream = await fetchImpl(origin + String(request.url || ''), {
+        method: request.method,
+        headers: { accept: String(request.headers?.accept || '*/*') },
+        redirect: 'manual',
+        signal: AbortSignal.timeout(10_000),
+      });
+      const headers = {
+        'content-type': upstream.headers.get('content-type') || 'application/octet-stream',
+        'cache-control': 'no-store',
+        'x-content-type-options': 'nosniff',
+      };
+      const body = request.method === 'HEAD' ? undefined : Buffer.from(await upstream.arrayBuffer());
+      response.writeHead(upstream.status, headers);
+      response.end(body);
+    } catch {
+      response.writeHead(502, { 'content-type': 'text/plain; charset=utf-8' });
+      response.end('studio ui dev server unavailable');
+    }
+    return;
+  }
+  const rootDir = config.rootDir || studioUiRoot;
+  const rawRel = String(request.url || '').slice(studioUiPath.length).split('?')[0];
+  let relPath;
+  try { relPath = decodeURIComponent(rawRel); } catch { response.writeHead(400).end(); return; }
+  if (!relPath || relPath.includes('\0') || relPath.includes('\\') || relPath.startsWith('/')) {
+    response.writeHead(404).end();
+    return;
+  }
+  const base = resolve(rootDir);
+  const fullPath = resolve(base, relPath);
+  if (!fullPath.startsWith(base + sep)) {
+    response.writeHead(404).end();
+    return;
+  }
+  const contentType = studioUiMimeTypes.get(extname(fullPath).toLowerCase());
+  if (!contentType) {
+    response.writeHead(404).end();
+    return;
+  }
+  const contents = await readFile(fullPath).catch(() => null);
+  if (!contents) { response.writeHead(404).end(); return; }
+  response.writeHead(200, {
+    'content-type': contentType,
+    'cache-control': relPath.startsWith('assets/') ? 'public, max-age=31536000, immutable' : 'no-store',
+    'x-content-type-options': 'nosniff',
+  });
+  response.end(request.method === 'HEAD' ? undefined : contents);
+}
+
 export async function registerControlPlaneRoutes(ctx, { models, dispatch, serverClientPromise, mobileRemote }) {
   // HostConnectionService's dedicated-RPC helper owns its registration fiber;
   // the plugin uses the same public Connection admission and WebServer route
@@ -109,6 +205,7 @@ export async function registerControlPlaneRoutes(ctx, { models, dispatch, server
         if (request.url?.startsWith(iconPath)) return serveWorkbenchAsset(request, response);
         if (request.url?.startsWith(iconfontPath)) return serveIconfontAsset(request, response);
         if (request.url?.startsWith(kpc2IconPath)) return serveKpc2IconAsset(request, response);
+        if (request.url?.startsWith(studioUiPath)) return serveStudioUiAsset(request, response);
         // Retired URLs must not fall through this prefix into the control RPC.
         if (String(request.url || '').startsWith('/agentkit/local-conversation')) {
           response.writeHead(410, { 'content-type': 'application/json' });

@@ -1,4 +1,5 @@
 import { createStudioPrimitives } from "./components/primitives.mjs";
+import { createVuePage } from "./components/vue-page.mjs";
 import { createActionError } from "./components/action-error.mjs";
 import { BRAND, PANELS, ALLOWED_RUNTIME_TYPES, RUNTIME_LABELS } from "./theme.mjs";
 import { createProductClient } from "./remote/product-client.mjs";
@@ -76,6 +77,7 @@ export function createStudioApp({ DshConnectorLinks, React, ReactDOM, primitives
   Object.assign(ui, createNavigation({ ui }));
   Object.assign(ui, createOperationalComponents({ ui }));
   ui.StartChecks = createStartChecks({ ui, hostRemote, window, CustomEvent });
+  ui.VuePage = createVuePage({ React, hostRemote, actions, showError: ui.showError, window, document });
   ui.agentPresetsUnavailable = window.__AGENTKIT_STUDIO__?.hostCompatibility?.features?.['agent-presets']?.available === false;
   ui.OverviewPage = createOverviewPage({ ui, hostRemote, actions, window, CustomEvent });
   ui.WelcomeHeading = createWelcomeHeading({ React, window, readConversationAgentName });

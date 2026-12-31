@@ -83,6 +83,7 @@ client-module-gate:
 .PHONY: client-build
 client-build:
 	pnpm run build:client
+	pnpm run build:studio-ui
 
 test:
 	pnpm test

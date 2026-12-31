@@ -1,0 +1,10 @@
+/* Scoped Studio Vue container tokens — never write unscoped resets here. */
+.ak-vue-host {
+  min-width: 0;
+  color: var(--dsw-alias-label-primary, #0b0b0f);
+  font-family: inherit;
+}
+
+.ak-vue-mount {
+  min-width: 0;
+}
